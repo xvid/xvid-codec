@@ -32,10 +32,7 @@
 ; *
 ; *	History:
 ; *
-; * 24.04.2002	had to use sse2's movdqu instead of movdqa (???)
-; * 17.04.2002  sse2 stuff
-; * 22.03.2002      0.01          ; Min Chen <chenm001@163.com>
-; *                               ; use 386 cpu's 'BTS' to replace 'cbp |= 1 << (edx-1)'
+; *	14.06.2002	some further tweaks by -Skal-
 ; *	24.11.2001	inital version; (c)2001 peter ross <pross@cs.rmit.edu.au>
 ; *
 ; *************************************************************************/
@@ -46,21 +43,21 @@ bits 32
 section .data
 
 %macro cglobal 1
-%ifdef PREFIX
-global _%1
-%define %1 _%1
-%else
-global %1
-%endif
+	%ifdef PREFIX
+		global _%1
+		%define %1 _%1
+	%else
+		global %1
+	%endif
 %endmacro
 
 align 16
 
 ignore_dc	dw		0, -1, -1, -1, -1, -1, -1, -1
 
-
 section .text
 
+cglobal calc_cbp_mmx
 
 ;===========================================================================
 ;
@@ -69,239 +66,59 @@ section .text
 ;===========================================================================
 
 align 16
-cglobal calc_cbp_mmx
-calc_cbp_mmx
-				push	ebx
-				push	ecx
-				push	edx
-				push	esi
+calc_cbp_mmx:
+  push	ebx
+  push	esi
 
-                mov     esi, [esp + 16 + 4]              ; coeff
-				movq	mm7, [ignore_dc]
+  mov       esi, [esp + 8 + 4]	; coeff
+  xor		eax, eax			; cbp = 0
+  mov		edx, (1 << 5)
 
-				xor		eax, eax		; cbp = 0
-				mov		edx, 6
+  movq		mm7, [ignore_dc]
+
 .loop
-                movq	mm0, [esi]
-				pand	mm0, mm7
-                movq	mm1, [esi+8]
+  movq		mm0, [esi]
+  movq		mm1, [esi+8]
+  pand		mm0, mm7
 
-                por     mm0, [esi+16]
-                por     mm1, [esi+24]
+  por     	mm0, [esi+16]
+  por     	mm1, [esi+24]
 
-                por     mm0, [esi+32]
-                por     mm1, [esi+40]
+  por     	mm0, [esi+32]
+  por     	mm1, [esi+40]
 
-                por     mm0, [esi+48]
-                por     mm1, [esi+56]
+  por     	mm0, [esi+48]
+  por     	mm1, [esi+56]
 
-                por     mm0, [esi+64]
-                por     mm1, [esi+72]
+  por     	mm0, [esi+64]
+  por     	mm1, [esi+72]
 
-                por     mm0, [esi+80]
-                por     mm1, [esi+88]
+  por     	mm0, [esi+80]
+  por     	mm1, [esi+88]
 
-                por     mm0, [esi+96]
-                por     mm1, [esi+104]
+  por     	mm0, [esi+96]
+  por     	mm1, [esi+104]
 
-                por     mm0, [esi+112]
-                por     mm1, [esi+120]
+  por     	mm0, [esi+112]
+  por     	mm1, [esi+120]
 
-                por     mm0, mm1
-                movq    mm1, mm0
-                psrlq   mm1, 32
-                por     mm0, mm1
-				movd    ebx, mm0
+  por     	mm0, mm1
+  movq    	mm1, mm0
+  psrlq   	mm1, 32
+  lea		esi, [esi + 128]
 
-				add		esi, 128
+  por     	mm0, mm1
+  movd		ebx, mm0
 
-				or		ebx, ebx
-				jz		.iterate
+  test 		ebx, ebx
+  jz		.next
+  or 		eax, edx     ; cbp |= 1 << (5-i)
 
-				; cbp |= 1 << (edx-1)
+.next
+  shr 		edx,1
+  jnc		.loop
+
+  pop		esi
+  pop		ebx
 				
-                                ; Change by Chenm001 <chenm001@163.com>
-                                ;mov             ecx, edx
-                                ;dec             ecx
-                                ;mov             ebx, 1
-                                ;shl             ebx, cl
-                                ;or              eax, ebx
-                                lea             ebx,[edx-1]
-                                bts             eax,ebx
-
-.iterate		dec	edx
-				jnz		.loop
-
-				pop	esi
-				pop	edx
-				pop	ecx
-				pop	ebx
-				
-				ret
-
-
-
-;===========================================================================
-;
-; uint32_t calc_cbp_sse2(const int16_t coeff[6][64]);
-;
-; not enabled - slower than mmx?
-;
-;===========================================================================
-
-align 16
-cglobal calc_cbp_sse2
-calc_cbp_sse2
-				push	esi
-
-				mov     esi, [esp + 4 + 4]		; coeff
-				movdqu	xmm7, [ignore_dc]		; mask to ignore dc value
-
-				xor		eax, eax				; cbp = 0
-				pxor	xmm6, xmm6				; zeroes to help psadbw
-
-.first			movdqa	xmm0, [esi]
-				pand	xmm0, xmm7
-				movdqa	xmm1, [esi+16]
-
-				por		xmm0, [esi+32]
-				por		xmm1, [esi+48]
-				por		xmm0, [esi+64]
-				por		xmm1, [esi+80]
-				por		xmm0, [esi+96]
-				por		xmm1, [esi+112]
-
-				por		xmm0, xmm1				; xmm0 = xmm1 = 128 bits worth of info
-				psadbw	xmm0, xmm6				; contains 2 dwords with sums
-				movhlps	xmm1, xmm0				; move high dword from xmm0 to low xmm1
-				por		xmm0, xmm1				; combine
-				movd	ecx, xmm0				; if ecx set, values were found
-
-				add		esi, 128
-
-				or		ecx, ecx
-				jz		.second
-
-				bts		eax, 5
-
-.second			movdqa	xmm0, [esi]
-				pand	xmm0, xmm7
-				movdqa	xmm1, [esi+16]
-
-				por		xmm0, [esi+32]
-				por		xmm1, [esi+48]
-				por		xmm0, [esi+64]
-				por		xmm1, [esi+80]
-				por		xmm0, [esi+96]
-				por		xmm1, [esi+112]
-
-				por		xmm0, xmm1
-				psadbw	xmm0, xmm6
-				movhlps	xmm1, xmm0
-				por		xmm0, xmm1
-				movd	ecx, xmm0
-
-				add		esi, 128
-
-				or		ecx, ecx
-				jz		.third
-
-				bts		eax, 4
-
-.third			movdqa	xmm0, [esi]
-				pand	xmm0, xmm7
-				movdqa	xmm1, [esi+16]
-
-				por		xmm0, [esi+32]
-				por		xmm1, [esi+48]
-				por		xmm0, [esi+64]
-				por		xmm1, [esi+80]
-				por		xmm0, [esi+96]
-				por		xmm1, [esi+112]
-
-				por		xmm0, xmm1
-				psadbw	xmm0, xmm6
-				movhlps	xmm1, xmm0
-				por		xmm0, xmm1
-				movd	ecx, xmm0
-
-				add		esi, 128
-
-				or		ecx, ecx
-				jz		.fourth
-
-				bts		eax, 3
-
-.fourth			movdqa	xmm0, [esi]
-				pand	xmm0, xmm7
-				movdqa	xmm1, [esi+16]
-
-				por		xmm0, [esi+32]
-				por		xmm1, [esi+48]
-				por		xmm0, [esi+64]
-				por		xmm1, [esi+80]
-				por		xmm0, [esi+96]
-				por		xmm1, [esi+112]
-
-				por		xmm0, xmm1
-				psadbw	xmm0, xmm6
-				movhlps	xmm1, xmm0
-				por		xmm0, xmm1
-				movd	ecx, xmm0
-
-				add		esi, 128
-
-				or		ecx, ecx
-				jz		.fifth
-
-				bts		eax, 2
-
-.fifth			movdqa	xmm0, [esi]
-				pand	xmm0, xmm7
-				movdqa	xmm1, [esi+16]
-
-				por		xmm0, [esi+32]
-				por		xmm1, [esi+48]
-				por		xmm0, [esi+64]
-				por		xmm1, [esi+80]
-				por		xmm0, [esi+96]
-				por		xmm1, [esi+112]
-
-				por		xmm0, xmm1
-				psadbw	xmm0, xmm6
-				movhlps	xmm1, xmm0
-				por		xmm0, xmm1
-				movd	ecx, xmm0
-
-				add		esi, 128
-
-				or		ecx, ecx
-				jz		.sixth
-
-				bts		eax, 1
-
-.sixth			movdqa	xmm0, [esi]
-				pand	xmm0, xmm7
-				movdqa	xmm1, [esi+16]
-
-				por		xmm0, [esi+32]
-				por		xmm1, [esi+48]
-				por		xmm0, [esi+64]
-				por		xmm1, [esi+80]
-				por		xmm0, [esi+96]
-				por		xmm1, [esi+112]
-
-				por		xmm0, xmm1
-				psadbw	xmm0, xmm6
-				movhlps	xmm1, xmm0
-				por		xmm0, xmm1
-				movd	ecx, xmm0
-
-				or		ecx, ecx
-				jz		.end
-
-				bts		eax, 0
-
-.end			pop	esi
-
-				ret
+  ret
