@@ -4,8 +4,6 @@
 # *
 # * Adapted from linux x86 Makefile by Guillaume Morin <guillaume@morinfr.org>
 # * 
-# * Still incomplete but WIP 
-# *
 # * libso:
 # * (-lm not neccessary if using -ffast-math)
 # *
@@ -31,14 +29,12 @@ RM = rm -rf
 
 all: $(LIB) $(LIBSO)
 
-
 $(LIB): $(SRC:.c=.o) $(SRC_PPC:.s=.o)
 	ar rcs $@ $^
 
 
 $(LIBSO): $(SRC:.c=.o) $(SRC_PPC:.s=.o)
 	$(CC) $(CFLAGS) $^ -shared -lc -lm -o $@
-
 
 clean:	
 	$(RM) `find $(SRCDIR) -name "*.o"`
